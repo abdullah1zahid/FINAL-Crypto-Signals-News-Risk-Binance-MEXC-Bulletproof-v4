@@ -1,0 +1,500 @@
+{
+  "name": "FINAL • Crypto Signals + News Risk (Binance, MEXC) • Bulletproof v4",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1600,
+        112
+      ],
+      "id": "c825156c-3192-4ece-82d3-0aed71640fc7",
+      "name": "⏰ Schedule (5m)"
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "watchlist",
+              "value": "BTCUSDT,ETHUSDT"
+            },
+            {
+              "name": "timeframe",
+              "value": "15m"
+            },
+            {
+              "name": "klineLimit",
+              "value": "250"
+            },
+            {
+              "name": "scoreThreshold",
+              "value": "60"
+            },
+            {
+              "name": "atrMult",
+              "value": "1.2"
+            },
+            {
+              "name": "chatId",
+              "value": "YOUR_TELEGRAM_CHAT_ID"
+            },
+            {
+              "name": "rssUrls",
+              "value": "https://www.coindesk.com/arc/outboundfeeds/rss/;https://cointelegraph.com/rss"
+            }
+          ],
+          "number": [
+            {
+              "name": "timeoutMs",
+              "value": 10000
+            },
+            {
+              "name": "maxTries",
+              "value": 1
+            },
+            {
+              "name": "waitBetweenTriesMs",
+              "value": 7000
+            },
+            {
+              "name": "newsLookbackMinutes",
+              "value": 90
+            },
+            {
+              "name": "newsNegativeBoostThreshold",
+              "value": 85
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        -1376,
+        112
+      ],
+      "id": "e2e53cc1-7dad-4b0f-a809-c3836b37a5d1",
+      "name": "⚙️ Config"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\n\n// init persistent state\nif (!staticData.lastSignals) staticData.lastSignals = {};\nif (!staticData.lastNewsIds) staticData.lastNewsIds = [];\nif (!staticData.newsRisk) {\n  staticData.newsRisk = { level: 'LOW', negative: false, ts: null, headlines: [] };\n}\n\nconst rssUrls = String($json.rssUrls || '')\n  .split(';')\n  .map(s => s.trim())\n  .filter(Boolean);\n\nreturn [{ json: { ...$json, rssUrls } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1152,
+        112
+      ],
+      "id": "e02c7d20-c79c-4355-9043-aec911cf4a10",
+      "name": "🧩 Init State"
+    },
+    {
+      "parameters": {
+        "jsCode": "const urls = $json.rssUrls || [];\nreturn urls.map(url => ({ json: { url } }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1152,
+        368
+      ],
+      "id": "69e304e3-d87a-4b57-8811-e513c77ac0f8",
+      "name": "📰 RSS URLs → Items"
+    },
+    {
+      "parameters": {
+        "url": "={{$json.url}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        -928,
+        368
+      ],
+      "id": "5bdb5aa4-12fd-4a80-84ac-da9ee1598169",
+      "name": "📰 Read RSS",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst lookbackMin = Number($node['⚙️ Config'].json.newsLookbackMinutes || 90);\nconst cutoff = Date.now() - lookbackMin * 60 * 1000;\n\nconst rawItems = $input.all().map(i => i.json);\n\n// Normalize RSS items\nconst entries = [];\nfor (const e of rawItems) {\n  const title = (e.title || '').toString();\n  const link = (e.link || e.url || '').toString();\n  const pub = e.pubDate || e.isoDate || e.published || e.date;\n  const ts = pub ? new Date(pub).getTime() : Date.now();\n  if (!title || !link) continue;\n  if (Number.isFinite(ts) && ts < cutoff) continue;\n  const id = (link || title).slice(0, 240);\n  entries.push({ id, title, link, ts });\n}\n\nconst seen = new Set(staticData.lastNewsIds || []);\nconst fresh = entries.filter(x => !seen.has(x.id)).sort((a, b) => b.ts - a.ts);\n\n// 🔴 THE FIX: Added War, Conflict, Missile, Crisis, Crash keywords!\nconst NEG = /(hack|hacked|exploit|breach|lawsuit|ban|banned|crackdown|\\bsec\\b|investigation|liquidat|bankrupt|outage|down|halts?|suspend|rug|scam|fraud|attack|stolen|war|conflict|missile|strike|tension|crisis|military|crash)/i;\nconst HIGH = /(breaking|\\bsec\\b|ban|lawsuit|exploit|hack|bankrupt|etf|fed|cpi|inflation|rate|war|conflict|missile|crash|emergency)/i;\n\nlet negative = false;\nlet level = 'LOW';\nconst top = [];\nfor (const n of fresh) {\n  const t = n.title;\n  const isNeg = NEG.test(t);\n  const isHigh = HIGH.test(t);\n  if (isNeg) negative = true;\n  if (isHigh) level = 'HIGH';\n  if (top.length < 3) top.push({ title: t, link: n.link, ts: new Date(n.ts).toISOString(), neg: isNeg, high: isHigh });\n}\nif (negative && level !== 'HIGH') level = 'MED';\n\nstaticData.lastNewsIds = (staticData.lastNewsIds || []).concat(fresh.map(x => x.id)).slice(-200);\nstaticData.newsRisk = { level, negative, ts: new Date().toISOString(), headlines: top };\n\nreturn [{ json: { ok: true, newNews: fresh.length, newsRisk: staticData.newsRisk } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -688,
+        368
+      ],
+      "id": "ec138be4-b144-4eb2-8922-22b907ab0a2d",
+      "name": "🧠 News Risk (Store Global)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const wl = String($json.watchlist || '').split(',').map(s => s.trim()).filter(Boolean);\nreturn wl.map(symbol => ({ json: {\n  symbol,\n  timeframe: $json.timeframe || '15m',\n  klineLimit: Number($json.klineLimit || 250),\n  scoreThreshold: Number($json.scoreThreshold || 70),\n  newsNegativeBoostThreshold: Number($json.newsNegativeBoostThreshold || 85),\n  atrMult: Number($json.atrMult || 1.2),\n  timeoutMs: Number($json.timeoutMs || 120000),\n  maxTries: Number($json.maxTries || 3),\n  waitBetweenTriesMs: Number($json.waitBetweenTriesMs || 7000),\n  chatId: $json.chatId\n}}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1152,
+        -128
+      ],
+      "id": "00f3a08b-2dbd-407f-b9d7-f84aafc78f5c",
+      "name": "📋 Expand Watchlist"
+    },
+    {
+      "parameters": {
+        "url": "=https://data-api.binance.vision/api/v3/klines?symbol={{$json.symbol}}&interval={{$json.timeframe}}&limit={{$json.klineLimit}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": "={{$json.timeoutMs}}"
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -880,
+        -240
+      ],
+      "id": "8d899d26-c0db-49c0-878d-d45c9092b498",
+      "name": "🌐 Binance Futures Klines",
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "url": "=https://api.mexc.com/api/v3/klines?symbol={{$json.symbol}}&interval={{$json.timeframe}}&limit={{$json.klineLimit}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": "={{$json.timeoutMs}}"
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -880,
+        -32
+      ],
+      "id": "11595a09-2c9c-49b4-966c-df3a2de6da1a",
+      "name": "🌐 MEXC Spot Klines",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🧠 Compute (Binance) — BULLETPROOF v3\n// LONG + SHORT dono signals, ATR-based SL/TP, robust data parsing\n\nconst staticData = $getWorkflowStaticData('global');\n\n// Settings from upstream\nconst symbol    = $json.symbol    || $('📋 Expand Watchlist').item.json.symbol;\nconst timeframe = $json.timeframe || $('📋 Expand Watchlist').item.json.timeframe || '15m';\nlet threshold   = Number($json.scoreThreshold || $('📋 Expand Watchlist').item.json.scoreThreshold || 60);\nconst atrMult   = Number($json.atrMult        || $('📋 Expand Watchlist').item.json.atrMult        || 1.5);\nconst chatId    = $json.chatId    || $('📋 Expand Watchlist').item.json.chatId;\nconst newsRisk  = staticData.newsRisk || { level: 'LOW', negative: false };\n\n// News risk penalty\nif (newsRisk.level === 'HIGH')    threshold += 15;\nif (newsRisk.level === 'MED')  threshold += 8;\n\n// ── Parse kline array ──────────────────────────────────────────\nlet arr = null;\ntry {\n  if ($json.data && typeof $json.data === 'string')       arr = JSON.parse($json.data);\n  else if (Array.isArray($json.data))                     arr = $json.data;\n  else if ($json.data && Array.isArray($json.data.klines)) arr = $json.data.klines;\n  else if (Array.isArray($json))                          arr = $json;\n  else if ($json.klines && Array.isArray($json.klines))   arr = $json.klines;\n} catch(e) { arr = null; }\n\nconst MIN_CANDLES = 210;\nif (!arr || !Array.isArray(arr) || arr.length < MIN_CANDLES) {\n  return [{ json: {\n    ok: false, exchange: 'Binance Futures', symbol, timeframe,\n    signal: 'NO_TRADE', score: 0, threshold,\n    entry: null, sl: null, tp1: null, tp2: null,\n    reason: `No/short kline data. Arrays needed ${MIN_CANDLES}+, got: ${arr ? arr.length : 'none'}`,\n    newsRisk, chatId, ts: new Date().toISOString()\n  }}];\n}\n\n// ── Helper: parse candle field (string or number) ──────────────\nconst n = v => parseFloat(v);\n\nconst closes  = arr.map(c => n(c[4]));\nconst highs   = arr.map(c => n(c[2]));\nconst lows    = arr.map(c => n(c[3]));\nconst volumes = arr.map(c => n(c[5]));\n\n// ── EMA ────────────────────────────────────────────────────────\nfunction ema(data, period) {\n  const k = 2 / (period + 1);\n  let val = data.slice(0, period).reduce((a, b) => a + b, 0) / period;\n  for (let i = period; i < data.length; i++) val = data[i] * k + val * (1 - k);\n  return val;\n}\n\n// ── ATR ────────────────────────────────────────────────────────\nfunction atr(highs, lows, closes, period = 14) {\n  let trSum = 0;\n  for (let i = closes.length - period; i < closes.length; i++) {\n    const tr = Math.max(\n      highs[i] - lows[i],\n      Math.abs(highs[i] - closes[i-1]),\n      Math.abs(lows[i]  - closes[i-1])\n    );\n    trSum += tr;\n  }\n  return trSum / period;\n}\n\n// ── RSI ────────────────────────────────────────────────────────\nfunction rsi(closes, period = 14) {\n  let gains = 0, losses = 0;\n  const start = closes.length - period - 1;\n  for (let i = start; i < closes.length - 1; i++) {\n    const diff = closes[i+1] - closes[i];\n    if (diff >= 0) gains  += diff;\n    else           losses -= diff;\n  }\n  const avgGain = gains  / period;\n  const avgLoss = losses / period;\n  if (avgLoss === 0) return 100;\n  return 100 - 100 / (1 + avgGain / avgLoss);\n}\n\n// ── VWAP (session approx) ──────────────────────────────────────\nfunction vwap(highs, lows, closes, volumes, lookback = 50) {\n  const start = closes.length - lookback;\n  let cumPV = 0, cumV = 0;\n  for (let i = start; i < closes.length; i++) {\n    const tp = (highs[i] + lows[i] + closes[i]) / 3;\n    cumPV += tp * volumes[i];\n    cumV  += volumes[i];\n  }\n  return cumV === 0 ? closes[closes.length-1] : cumPV / cumV;\n}\n\n// ── Bollinger Bands ────────────────────────────────────────────\nfunction bollinger(closes, period = 20, mult = 2) {\n  const slice = closes.slice(closes.length - period);\n  const mid   = slice.reduce((a,b) => a+b, 0) / period;\n  const std   = Math.sqrt(slice.reduce((a,b) => a + (b-mid)**2, 0) / period);\n  return { upper: mid + mult*std, mid, lower: mid - mult*std, std };\n}\n\n// ── Volume spike ──────────────────────────────────────────────\nfunction volSpike(volumes, lookback = 20) {\n  const recent  = volumes[volumes.length - 1];\n  const avgVol  = volumes.slice(volumes.length - lookback - 1, volumes.length - 1)\n                         .reduce((a,b) => a+b, 0) / lookback;\n  return recent > avgVol * 1.5;\n}\n\n// ── Compute indicators ────────────────────────────────────────\nconst price   = closes[closes.length - 1];\nconst ema9    = ema(closes, 9);\nconst ema21   = ema(closes, 21);\nconst ema50   = ema(closes, 50);\nconst ema200  = ema(closes, 200);\nconst lastRsi = rsi(closes);\nconst a       = atr(highs, lows, closes);\nconst bb      = bollinger(closes);\nconst vw      = vwap(highs, lows, closes, volumes);\nconst volBoom = volSpike(volumes);\n\n// ── Trend determination ───────────────────────────────────────\nconst bullTrend = ema50 > ema200 && ema9 > ema21;   // price above both EMAs\nconst bearTrend = ema50 < ema200 && ema9 < ema21;\nconst trend     = bullTrend ? 'BULL' : bearTrend ? 'BEAR' : 'NEUTRAL';\n\n// ── Breakout detection ────────────────────────────────────────\nconst prevHigh20 = Math.max(...highs.slice(highs.length - 21, highs.length - 1));\nconst prevLow20  = Math.min(...lows.slice(lows.length - 21, lows.length - 1));\nconst breakoutUp   = price > prevHigh20;\nconst breakoutDown = price < prevLow20;\nconst breakout     = breakoutUp ? 'UP' : breakoutDown ? 'DOWN' : 'NONE';\n\n// ── Scoring ───────────────────────────────────────────────────\nlet longScore  = 0;\nlet shortScore = 0;\n\n// --- LONG conditions ---\nif (ema50 > ema200)               longScore += 20;  // macro bull\nif (ema9 > ema21)                 longScore += 15;  // short bull\nif (price > vw)                   longScore += 10;  // above VWAP\nif (lastRsi > 50 && lastRsi < 70) longScore += 10;  // RSI healthy bull zone\nif (breakoutUp)                   longScore += 20;  // breakout\nif (volBoom)                      longScore += 10;  // volume confirmation\nif (price > bb.mid)               longScore += 10;  // above BB mid\nif (newsRisk.negative === false)  longScore += 5;   // no negative news\n\n// --- SHORT conditions ---\nif (ema50 < ema200)               shortScore += 20; // macro bear\nif (ema9 < ema21)                 shortScore += 15; // short bear\nif (price < vw)                   shortScore += 10; // below VWAP\nif (lastRsi < 50 && lastRsi > 30) shortScore += 10; // RSI healthy bear zone\nif (breakoutDown)                 shortScore += 20; // breakdown\nif (volBoom)                      shortScore += 10; // volume confirmation\nif (price < bb.mid)               shortScore += 10; // below BB mid\nif (newsRisk.negative === true)   shortScore += 5;  // negative news boost\n\n// RSI extremes - reduce counter-trend risk\nif (lastRsi >= 70) longScore  -= 15;\nif (lastRsi <= 30) shortScore -= 15;\n\n// ── Signal decision ───────────────────────────────────────────\nlet signal = 'NO_TRADE';\nlet score  = 0;\nlet entry  = null, sl = null, tp1 = null, tp2 = null;\n\nif (longScore >= shortScore && longScore >= threshold) {\n  signal = 'LONG';\n  score  = longScore;\n  entry  = price;\n  sl     = parseFloat((entry - atrMult * a).toFixed(4));\n  tp1    = parseFloat((entry + atrMult * a).toFixed(4));\n  tp2    = parseFloat((entry + atrMult * 2 * a).toFixed(4));\n} else if (shortScore > longScore && shortScore >= threshold) {\n  signal = 'SHORT';\n  score  = shortScore;\n  entry  = price;\n  sl     = parseFloat((entry + atrMult * a).toFixed(4));\n  tp1    = parseFloat((entry - atrMult * a).toFixed(4));\n  tp2    = parseFloat((entry - atrMult * 2 * a).toFixed(4));\n} else {\n  // Best effort - pick highest score\n  score = Math.max(longScore, shortScore);\n}\n\nconst ok = signal !== 'NO_TRADE';\n\nreturn [{ json: {\n  ok,\n  exchange:  'Binance Futures',\n  symbol,\n  timeframe,\n  signal,\n  score,\n  threshold,\n  entry,\n  sl,\n  tp1,\n  tp2,\n  reason: `Trend:${trend} EMA9:${ema9.toFixed(2)} EMA21:${ema21.toFixed(2)} EMA50:${ema50.toFixed(2)} EMA200:${ema200.toFixed(2)} RSI:${lastRsi.toFixed(1)} BB:${bb.mid.toFixed(2)} VWAP:${vw.toFixed(2)} Breakout:${breakout} VolSpike:${volBoom} LongScore:${longScore} ShortScore:${shortScore}`,\n  newsRisk,\n  chatId,\n  ts: new Date().toISOString()\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        -240
+      ],
+      "id": "d6ea92b5-af4d-44e0-9302-05f4880463f6",
+      "name": "🧠 Compute (Binance)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🧠 Compute (MEXC) — BULLETPROOF v3\n// LONG + SHORT dono signals, ATR-based SL/TP, robust data parsing\n\nconst staticData = $getWorkflowStaticData('global');\n\n// Settings from upstream\nconst symbol    = $json.symbol    || $('📋 Expand Watchlist').item.json.symbol;\nconst timeframe = $json.timeframe || $('📋 Expand Watchlist').item.json.timeframe || '15m';\nlet threshold   = Number($json.scoreThreshold || $('📋 Expand Watchlist').item.json.scoreThreshold || 60);\nconst atrMult   = Number($json.atrMult        || $('📋 Expand Watchlist').item.json.atrMult        || 1.5);\nconst chatId    = $json.chatId    || $('📋 Expand Watchlist').item.json.chatId;\nconst newsRisk  = staticData.newsRisk || { level: 'LOW', negative: false };\n\n// News risk penalty\nif (newsRisk.level === 'HIGH')    threshold += 15;\nif (newsRisk.level === 'MED')  threshold += 8;\n\n// ── Parse kline array (MEXC returns {data: [[...]]})\nlet arr = null;\ntry {\n  // MEXC format: $json.data is array of arrays\n  if (Array.isArray($json.data))                          arr = $json.data;\n  else if ($json.data && typeof $json.data === 'string')  arr = JSON.parse($json.data);\n  else if ($json.data && Array.isArray($json.data.data))  arr = $json.data.data;\n  else if (Array.isArray($json))                          arr = $json;\n  else if ($json.klines && Array.isArray($json.klines))   arr = $json.klines;\n} catch(e) { arr = null; }\n\nconst MIN_CANDLES = 210;\nif (!arr || !Array.isArray(arr) || arr.length < MIN_CANDLES) {\n  return [{ json: {\n    ok: false, exchange: 'MEXC Spot', symbol, timeframe,\n    signal: 'NO_TRADE', score: 0, threshold,\n    entry: null, sl: null, tp1: null, tp2: null,\n    reason: `No/short kline data. Arrays needed ${MIN_CANDLES}+, got: ${arr ? arr.length : 'none'}`,\n    newsRisk, chatId, ts: new Date().toISOString()\n  }}];\n}\n\n// ── Helper\nconst nv = v => parseFloat(v);\n\n// MEXC kline format: [timestamp, open, high, low, close, vol, ...]\nconst closes  = arr.map(c => nv(c[4]));\nconst highs   = arr.map(c => nv(c[2]));\nconst lows    = arr.map(c => nv(c[3]));\nconst volumes = arr.map(c => nv(c[5]));\n\n// ── EMA\nfunction ema(data, period) {\n  const k = 2 / (period + 1);\n  let val = data.slice(0, period).reduce((a, b) => a + b, 0) / period;\n  for (let i = period; i < data.length; i++) val = data[i] * k + val * (1 - k);\n  return val;\n}\n\n// ── ATR\nfunction atr(highs, lows, closes, period = 14) {\n  let trSum = 0;\n  for (let i = closes.length - period; i < closes.length; i++) {\n    const tr = Math.max(\n      highs[i] - lows[i],\n      Math.abs(highs[i] - closes[i-1]),\n      Math.abs(lows[i]  - closes[i-1])\n    );\n    trSum += tr;\n  }\n  return trSum / period;\n}\n\n// ── RSI\nfunction rsi(closes, period = 14) {\n  let gains = 0, losses = 0;\n  const start = closes.length - period - 1;\n  for (let i = start; i < closes.length - 1; i++) {\n    const diff = closes[i+1] - closes[i];\n    if (diff >= 0) gains  += diff;\n    else           losses -= diff;\n  }\n  const avgGain = gains  / period;\n  const avgLoss = losses / period;\n  if (avgLoss === 0) return 100;\n  return 100 - 100 / (1 + avgGain / avgLoss);\n}\n\n// ── VWAP\nfunction vwap(highs, lows, closes, volumes, lookback = 50) {\n  const start = closes.length - lookback;\n  let cumPV = 0, cumV = 0;\n  for (let i = start; i < closes.length; i++) {\n    const tp = (highs[i] + lows[i] + closes[i]) / 3;\n    cumPV += tp * volumes[i];\n    cumV  += volumes[i];\n  }\n  return cumV === 0 ? closes[closes.length-1] : cumPV / cumV;\n}\n\n// ── Bollinger Bands\nfunction bollinger(closes, period = 20, mult = 2) {\n  const slice = closes.slice(closes.length - period);\n  const mid   = slice.reduce((a,b) => a+b, 0) / period;\n  const std   = Math.sqrt(slice.reduce((a,b) => a + (b-mid)**2, 0) / period);\n  return { upper: mid + mult*std, mid, lower: mid - mult*std, std };\n}\n\n// ── Volume spike\nfunction volSpike(volumes, lookback = 20) {\n  const recent = volumes[volumes.length - 1];\n  const avgVol = volumes.slice(volumes.length - lookback - 1, volumes.length - 1)\n                        .reduce((a,b) => a+b, 0) / lookback;\n  return recent > avgVol * 1.5;\n}\n\n// ── Compute indicators\nconst price   = closes[closes.length - 1];\nconst ema9    = ema(closes, 9);\nconst ema21   = ema(closes, 21);\nconst ema50   = ema(closes, 50);\nconst ema200  = ema(closes, 200);\nconst lastRsi = rsi(closes);\nconst a       = atr(highs, lows, closes);\nconst bb      = bollinger(closes);\nconst vw      = vwap(highs, lows, closes, volumes);\nconst volBoom = volSpike(volumes);\n\n// ── Trend\nconst bullTrend = ema50 > ema200 && ema9 > ema21;\nconst bearTrend = ema50 < ema200 && ema9 < ema21;\nconst trend     = bullTrend ? 'BULL' : bearTrend ? 'BEAR' : 'NEUTRAL';\n\n// ── Breakout\nconst prevHigh20   = Math.max(...highs.slice(highs.length - 21, highs.length - 1));\nconst prevLow20    = Math.min(...lows.slice(lows.length - 21, lows.length - 1));\nconst breakoutUp   = price > prevHigh20;\nconst breakoutDown = price < prevLow20;\nconst breakout     = breakoutUp ? 'UP' : breakoutDown ? 'DOWN' : 'NONE';\n\n// ── Scoring\nlet longScore  = 0;\nlet shortScore = 0;\n\nif (ema50 > ema200)               longScore += 20;\nif (ema9 > ema21)                 longScore += 15;\nif (price > vw)                   longScore += 10;\nif (lastRsi > 50 && lastRsi < 70) longScore += 10;\nif (breakoutUp)                   longScore += 20;\nif (volBoom)                      longScore += 10;\nif (price > bb.mid)               longScore += 10;\nif (newsRisk.negative === false)  longScore += 5;\n\nif (ema50 < ema200)               shortScore += 20;\nif (ema9 < ema21)                 shortScore += 15;\nif (price < vw)                   shortScore += 10;\nif (lastRsi < 50 && lastRsi > 30) shortScore += 10;\nif (breakoutDown)                 shortScore += 20;\nif (volBoom)                      shortScore += 10;\nif (price < bb.mid)               shortScore += 10;\nif (newsRisk.negative === true)   shortScore += 5;\n\nif (lastRsi >= 70) longScore  -= 15;\nif (lastRsi <= 30) shortScore -= 15;\n\n// ── Signal decision\nlet signal = 'NO_TRADE';\nlet score  = 0;\nlet entry  = null, sl = null, tp1 = null, tp2 = null;\n\nif (longScore >= shortScore && longScore >= threshold) {\n  signal = 'LONG';\n  score  = longScore;\n  entry  = price;\n  sl     = parseFloat((entry - atrMult * a).toFixed(4));\n  tp1    = parseFloat((entry + atrMult * a).toFixed(4));\n  tp2    = parseFloat((entry + atrMult * 2 * a).toFixed(4));\n} else if (shortScore > longScore && shortScore >= threshold) {\n  signal = 'SHORT';\n  score  = shortScore;\n  entry  = price;\n  sl     = parseFloat((entry + atrMult * a).toFixed(4));\n  tp1    = parseFloat((entry - atrMult * a).toFixed(4));\n  tp2    = parseFloat((entry - atrMult * 2 * a).toFixed(4));\n} else {\n  score = Math.max(longScore, shortScore);\n}\n\nconst ok = signal !== 'NO_TRADE';\n\nreturn [{ json: {\n  ok,\n  exchange:  'MEXC Spot',\n  symbol,\n  timeframe,\n  signal,\n  score,\n  threshold,\n  entry,\n  sl,\n  tp1,\n  tp2,\n  reason: `Trend:${trend} EMA9:${ema9.toFixed(2)} EMA21:${ema21.toFixed(2)} EMA50:${ema50.toFixed(2)} EMA200:${ema200.toFixed(2)} RSI:${lastRsi.toFixed(1)} BB:${bb.mid.toFixed(2)} VWAP:${vw.toFixed(2)} Breakout:${breakout} VolSpike:${volBoom} LongScore:${longScore} ShortScore:${shortScore}`,\n  newsRisk,\n  chatId,\n  ts: new Date().toISOString()\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        -32
+      ],
+      "id": "efd48690-2dfa-4afd-b80c-aa46f824b380",
+      "name": "🧠 Compute (MEXC)"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -368,
+        -128
+      ],
+      "id": "dd73e771-c86d-4c55-8174-cd33e234ea80",
+      "name": "🔀 Merge (Append)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 🏆 Pick Best + Dedup — SMART SPAM CONTROL v4\nlet staticData = {};\ntry { staticData = $getWorkflowStaticData('global'); } catch(e) {}\n\nconst inputItems = $input.all();\nif (!inputItems || inputItems.length === 0) return [];\n\nconst items = inputItems.map(i => i.json);\n\n// Filter: Sirf valid signals (LONG/SHORT) jinka score threshold se zyada ho\nconst candidates = items.filter(j =>\n  j &&\n  j.ok === true &&\n  j.signal &&\n  j.signal !== 'NO_TRADE' &&\n  typeof j.score === 'number' &&\n  typeof j.threshold === 'number' &&\n  j.score >= j.threshold\n);\n\nif (candidates.length === 0) return [];\n\nif (!staticData.lastSignals) staticData.lastSignals = {};\n\n// Best signal per symbol (highest score)\nconst best = new Map();\nfor (const j of candidates) {\n  const key = `${j.symbol}_${j.exchange}`;\n  if (!best.has(key) || j.score > best.get(key).score) {\n    best.set(key, j);\n  }\n}\n\nconst out = [];\nconst currentTime = Date.now();\n\n// Dedup logic (purane signals se compare karna)\nfor (const j of best.values()) {\n  const key  = `${j.symbol}_${j.exchange}`;\n  const last = staticData.lastSignals[key];\n\n  let timeDiffMinutes = 0;\n  let priceDiffPercent = 0;\n\n  if (last) {\n    const lastTs = new Date(last.ts).getTime();\n    timeDiffMinutes = (currentTime - lastTs) / (1000 * 60);\n    \n    // Check price difference\n    const oldEntry = last.entry || j.entry;\n    if (oldEntry) {\n        priceDiffPercent = Math.abs((j.entry - oldEntry) / oldEntry) * 100;\n    }\n  }\n\n  // 🚀 SMART RULES FOR SENDING ALERTS\n  const shouldSend =\n    !last ||                                 // 1. Pehli baar signal aaya ho\n    last.signal !== j.signal ||              // 2. Signal badal gaya ho (LONG se SHORT)\n    (j.score - (last.score || 0)) >= 10 ||   // 3. Score 10 points barh gaya ho (Stronger signal)\n    timeDiffMinutes >= 60 ||                 // 4. Pichle alert ko 1 ghanta (60 mins) guzar gaya ho\n    priceDiffPercent >= 1.0;                 // 5. Price mein 1% ka bara fark aa gaya ho\n\n  if (!shouldSend) continue;\n\n  // Naye data ko history mein save karna\n  staticData.lastSignals[key] = {\n    signal:   j.signal,\n    score:    j.score,\n    ts:       j.ts,\n    exchange: j.exchange,\n    entry:    j.entry  // Naye code mein entry ki price bhi save kar rahe hain\n  };\n  \n  out.push({ json: j });\n}\n\nif (out.length === 0) return [];\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        -128
+      ],
+      "id": "2cc8f346-1245-4cb8-b2d5-8959fbcc711f",
+      "name": "🏆 Pick Best + Dedup"
+    },
+    {
+      "parameters": {
+        "chatId": "=1000607368",
+        "text": "={{ $json.signal === 'LONG' ? '🟢' : '🔴' }} *{{ $json.signal }} Signal*\n\n*{{ $json.symbol }}* ({{ $json.timeframe }}) — {{ $json.exchange }}\n\n📊 *Score:* {{ $json.score }}/{{ $json.threshold }} ✅\n\n💰 *Entry:* `{{ $json.entry }}`\n🛑 *SL:*    `{{ $json.sl }}`\n🎯 *TP1:*   `{{ $json.tp1 }}`\n🎯 *TP2:*   `{{ $json.tp2 }}`\n\n📰 *News Risk:* {{ $json.newsRisk.level }}\n\n📋 {{ $json.reason }}\n\n🕐 {{ $json.ts }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        112,
+        -128
+      ],
+      "id": "a19ddf46-9f63-4bc7-8395-c7578cfc66a6",
+      "name": "📩 Telegram Alert",
+      "webhookId": "f6d2f6c7-4e39-4ddd-b7b8-c52f92a6c561",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "content": "⚙️ 1. SETUP & TRIGGER\n• Wakes up the bot every 5 minutes.\n• Loads core settings (Threshold: 60, Timeframe: 15m) and the Watchlist (BTCUSDT, ETHUSDT).\n• Initializes the global memory (State) for deduplication.",
+        "height": 560,
+        "width": 688
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1696,
+        -272
+      ],
+      "typeVersion": 1,
+      "id": "3a250caf-1360-4a55-bef2-fe257ecb456c",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "📰 2. NEWS SENTIMENT (Risk Control)\n• Fetches the latest crypto news from CoinDesk & CoinTelegraph RSS feeds.\n• Scans titles for negative/panic keywords (War, Hack, SEC, Crash, Missile).\n• Dynamically increases the Risk Level to 'HIGH' or 'MED' to make the trading threshold stricter during bad news.",
+        "height": 256,
+        "width": 816,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1200,
+        288
+      ],
+      "typeVersion": 1,
+      "id": "932a0c05-bc9e-4315-ba92-2b8fbc21041a",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "🧠 3. MARKET DATA & ALGORITHM\n• The \"Brain\" of the Bot!\n• Fetches the last 250 klines (candles) from Binance and MEXC.\n• Calculates technical indicators (EMA 9/21/50/200, RSI, BB, VWAP, ATR, Vol Spike).\n• Evaluates both LONG and SHORT conditions and scores each coin out of 100. (Passing Score: 60).",
+        "height": 688,
+        "width": 624,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1008,
+        -400
+      ],
+      "typeVersion": 1,
+      "id": "a6d56090-94e4-4487-abe7-b4e951bc4b46",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "🚀 4. SMART FILTER & TELEGRAM ALERTS\n• Spam control and signal deduplication.\n• Sends a new Telegram alert ONLY if one of these conditions is met:\n  1️⃣ The signal is brand new (or flipped LONG ↔ SHORT).\n  2️⃣ The score has increased by 10+ points.\n  3️⃣ 1 hour (60 mins) has passed since the last alert.\n  4️⃣ The Entry Price has changed by at least 1%.",
+        "height": 560,
+        "width": 688,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -384,
+        -272
+      ],
+      "typeVersion": 1,
+      "id": "d0dbd612-43e2-41df-b4df-ef0cb4eadeb8",
+      "name": "Sticky Note3"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "⏰ Schedule (5m)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Config": {
+      "main": [
+        [
+          {
+            "node": "🧩 Init State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧩 Init State": {
+      "main": [
+        [
+          {
+            "node": "📋 Expand Watchlist",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "📰 RSS URLs → Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📰 RSS URLs → Items": {
+      "main": [
+        [
+          {
+            "node": "📰 Read RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📰 Read RSS": {
+      "main": [
+        [
+          {
+            "node": "🧠 News Risk (Store Global)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Expand Watchlist": {
+      "main": [
+        [
+          {
+            "node": "🌐 Binance Futures Klines",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🌐 MEXC Spot Klines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Binance Futures Klines": {
+      "main": [
+        [
+          {
+            "node": "🧠 Compute (Binance)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 MEXC Spot Klines": {
+      "main": [
+        [
+          {
+            "node": "🧠 Compute (MEXC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 Compute (Binance)": {
+      "main": [
+        [
+          {
+            "node": "🔀 Merge (Append)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 Compute (MEXC)": {
+      "main": [
+        [
+          {
+            "node": "🔀 Merge (Append)",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "🔀 Merge (Append)": {
+      "main": [
+        [
+          {
+            "node": "🏆 Pick Best + Dedup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🏆 Pick Best + Dedup": {
+      "main": [
+        [
+          {
+            "node": "📩 Telegram Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "a224d022-a5a8-4c55-bdf7-138e4bf68c1d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2771cb8b1edfbb203bd51924f5c97604bd8d89ae18a2e55a9125acea42f8044c"
+  },
+  "id": "xz1XN7TFi5O07Zsg",
+  "tags": []
+}
