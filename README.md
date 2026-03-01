@@ -1,6 +1,6 @@
 # 🤖 FINAL • Crypto Signals + News Risk (Binance, MEXC) • Bulletproof v4
 
-![Workflow Banner](FINAL%20•%20Crypto%20Signals%20+%20News%20Risk%20(Binance,%20MEXC)%20•%20Bulletproof%20v4.png)
+![Workflow Banner](FINAL%20•%20Crypto%20Signals%20+%20News%20Risk%20(Binance,%20MEXC)%20•%20Bulletproof%20v4.PNG)
 
 ![n8n](https://img.shields.io/badge/n8n-Workflow-orange?style=for-the-badge)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-yellow?style=for-the-badge&logo=javascript)
